@@ -3,19 +3,21 @@
 ## About this fork
 
 This is Atlar's fork of [russellhaering/goxmldsig](https://github.com/russellhaering/goxmldsig),
-based on upstream `v1.2.0`. It remains licensed under the original Apache License 2.0
+based on upstream `v1.6.1`. It remains licensed under the original Apache License 2.0
 (see [LICENSE](LICENSE)).
 
 Atlar releases use an `-atlar.N` version suffix (e.g. `v1.5.1-atlar.1`) so they cannot be
 confused with upstream releases.
 
-Changes from upstream `v1.2.0`:
+Changes from upstream `v1.6.1`:
 
 - 2022: option to skip the `KeyInfo` element when signing (`SigningContext.SkipKeyInfo`).
 - 2022: option to set an XPath reference to be digested (`SigningContext.ReferenceXPath`).
 - 2022: module path changed to `github.com/avantir-tech/goxmldsig`.
 - 2025: `Clock` is now an interface, removing the `github.com/jonboulle/clockwork` dependency.
 - 2026: module path changed to `github.com/atlar-tech/goxmldsig`.
+- 2026: requires `github.com/beevik/etree` v1.1.0 instead of v1.7.0.
+- 2026: removed upstream's Scorecard workflow, Dependabot config and `SECURITY.md`.
 
 ![Build Status](https://github.com/atlar-tech/goxmldsig/actions/workflows/test.yml/badge.svg?branch=main)
 [![GoDoc](https://godoc.org/github.com/atlar-tech/goxmldsig?status.svg)](https://godoc.org/github.com/atlar-tech/goxmldsig)
@@ -31,6 +33,19 @@ $ go get github.com/atlar-tech/goxmldsig
 ```
 
 ## Usage
+
+Include the [`types.Signature`](https://pkg.go.dev/github.com/russellhaering/goxmldsig/types#Signature) struct from this package in your application messages.
+
+```go
+import (
+    sigtypes "github.com/russellhaering/goxmldsig/types"
+)
+
+type AppHdr struct {
+    ...
+    Signature *sigtypes.Signature
+}
+```
 
 ### Signing
 

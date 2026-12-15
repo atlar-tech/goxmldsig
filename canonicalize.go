@@ -1,9 +1,10 @@
 // Modified by Atlar in 2022, 2026: changed module import path.
-// Original: github.com/russellhaering/goxmldsig v1.2.0 (Apache-2.0).
+// Original: github.com/russellhaering/goxmldsig v1.6.1 (Apache-2.0).
 
 package dsig
 
 import (
+	"maps"
 	"sort"
 
 	"github.com/atlar-tech/goxmldsig/etreeutils"
@@ -28,8 +29,7 @@ func (c *NullCanonicalizer) Algorithm() AlgorithmID {
 }
 
 func (c *NullCanonicalizer) Canonicalize(el *etree.Element) ([]byte, error) {
-	scope := make(map[string]struct{})
-	return canonicalSerialize(canonicalPrep(el, scope, false, true))
+	return canonicalSerialize(canonicalPrep(el, false, true))
 }
 
 type c14N10ExclusiveCanonicalizer struct {
@@ -92,8 +92,7 @@ func MakeC14N11WithCommentsCanonicalizer() Canonicalizer {
 
 // Canonicalize transforms the input Element into a serialized XML document in canonical form.
 func (c *c14N11Canonicalizer) Canonicalize(el *etree.Element) ([]byte, error) {
-	scope := make(map[string]struct{})
-	return canonicalSerialize(canonicalPrep(el, scope, true, c.comments))
+	return canonicalSerialize(canonicalPrep(el, true, c.comments))
 }
 
 func (c *c14N11Canonicalizer) Algorithm() AlgorithmID {
@@ -122,9 +121,11 @@ func MakeC14N10WithCommentsCanonicalizer() Canonicalizer {
 }
 
 // Canonicalize transforms the input Element into a serialized XML document in canonical form.
-func (c *c14N10RecCanonicalizer) Canonicalize(el *etree.Element) ([]byte, error) {
-	scope := make(map[string]struct{})
-	return canonicalSerialize(canonicalPrep(el, scope, true, c.comments))
+func (c *c14N10RecCanonicalizer) Canonicalize(inputXML *etree.Element) ([]byte, error) {
+	parentNamespaceAttributes, parentXmlAttributes := getParentNamespaceAndXmlAttributes(inputXML)
+	inputXMLCopy := inputXML.Copy()
+	enhanceNamespaceAttributes(inputXMLCopy, parentNamespaceAttributes, parentXmlAttributes)
+	return canonicalSerialize(canonicalPrep(inputXMLCopy, true, c.comments))
 }
 
 func (c *c14N10RecCanonicalizer) Algorithm() AlgorithmID {
@@ -161,26 +162,37 @@ const nsSpace = "xmlns"
 //
 // TODO(russell_h): This is very similar to excCanonicalPrep - perhaps they should
 // be unified into one parameterized function?
-func canonicalPrep(el *etree.Element, seenSoFar map[string]struct{}, strip bool, comments bool) *etree.Element {
-	_seenSoFar := make(map[string]struct{})
-	for k, v := range seenSoFar {
-		_seenSoFar[k] = v
-	}
+func canonicalPrep(el *etree.Element, strip bool, comments bool) *etree.Element {
+	return canonicalPrepInner(el, make(map[string]string), strip, comments)
+}
+
+func canonicalPrepInner(el *etree.Element, seenSoFar map[string]string, strip bool, comments bool) *etree.Element {
+	_seenSoFar := make(map[string]string)
+	maps.Copy(_seenSoFar, seenSoFar)
 
 	ne := el.Copy()
 	sort.Sort(etreeutils.SortedAttrs(ne.Attr))
 	n := 0
 	for _, attr := range ne.Attr {
-		if attr.Space != nsSpace {
+		if attr.Space != nsSpace && !(attr.Space == "" && attr.Key == nsSpace) {
 			ne.Attr[n] = attr
 			n++
 			continue
 		}
-		key := attr.Space + ":" + attr.Key
-		if _, seen := _seenSoFar[key]; !seen {
-			ne.Attr[n] = attr
-			n++
-			_seenSoFar[key] = struct{}{}
+
+		if attr.Space == nsSpace {
+			key := attr.Space + ":" + attr.Key
+			if uri, seen := _seenSoFar[key]; !seen || attr.Value != uri {
+				ne.Attr[n] = attr
+				n++
+				_seenSoFar[key] = attr.Value
+			}
+		} else {
+			if uri, seen := _seenSoFar[nsSpace]; (!seen && attr.Value != "") || attr.Value != uri {
+				ne.Attr[n] = attr
+				n++
+				_seenSoFar[nsSpace] = attr.Value
+			}
 		}
 	}
 	ne.Attr = ne.Attr[:n]
@@ -199,7 +211,7 @@ func canonicalPrep(el *etree.Element, seenSoFar map[string]struct{}, strip bool,
 	for i, token := range ne.Child {
 		childElement, ok := token.(*etree.Element)
 		if ok {
-			ne.Child[i] = canonicalPrep(childElement, _seenSoFar, strip, comments)
+			ne.Child[i] = canonicalPrepInner(childElement, _seenSoFar, strip, comments)
 		}
 	}
 
@@ -217,4 +229,45 @@ func canonicalSerialize(el *etree.Element) ([]byte, error) {
 	}
 
 	return doc.WriteToBytes()
+}
+
+func getParentNamespaceAndXmlAttributes(el *etree.Element) (map[string]string, map[string]string) {
+	namespaceMap := make(map[string]string, 23)
+	xmlMap := make(map[string]string, 5)
+	parents := make([]*etree.Element, 0, 23)
+	n1 := el.Parent()
+	if n1 == nil {
+		return namespaceMap, xmlMap
+	}
+	parent := n1
+	for parent != nil {
+		parents = append(parents, parent)
+		parent = parent.Parent()
+	}
+	for i := len(parents) - 1; i > -1; i-- {
+		elementPos := parents[i]
+		for _, attr := range elementPos.Attr {
+			if attr.Space == "xmlns" && (attr.Key != "xml" || attr.Value != "http://www.w3.org/XML/1998/namespace") {
+				namespaceMap[attr.Key] = attr.Value
+			} else if attr.Space == "" && attr.Key == "xmlns" {
+				namespaceMap[attr.Key] = attr.Value
+			} else if attr.Space == "xml" {
+				xmlMap[attr.Key] = attr.Value
+			}
+		}
+	}
+	return namespaceMap, xmlMap
+}
+
+func enhanceNamespaceAttributes(el *etree.Element, parentNamespaces map[string]string, parentXmlAttributes map[string]string) {
+	for prefix, uri := range parentNamespaces {
+		if prefix == "xmlns" {
+			el.CreateAttr("xmlns", uri)
+		} else {
+			el.CreateAttr("xmlns:"+prefix, uri)
+		}
+	}
+	for attr, value := range parentXmlAttributes {
+		el.CreateAttr("xml:"+attr, value)
+	}
 }
